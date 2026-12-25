@@ -246,9 +246,9 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> str:
     return db_token.user_id
 
 
-@app.get("/")
-def read_root():
-    return {"message": "Quiet API with SQL and WebSocket Chat is running."}
+@app.get("/health")
+def health_check():
+    return {"status": "ok", "service": "Quiet API"}
 
 
 @app.post("/register", response_model=LoginResponse)
@@ -324,7 +324,9 @@ def get_feed(user_id: str = Depends(get_current_user), db: Session = Depends(get
     profile = db.query(DBProfile).filter(DBProfile.user_id == user_id).first()
     if not profile:
         raise NotAuthenticated("Профиль не найден.")
-    all_posts = db.query(DBPost).all()
+    all_posts = db.query(DBPost).filter(
+        (DBPost.author_id == user_id) | (DBPost.public_analysis.is_(True))
+    ).all()
     preferred_tags = json.loads(profile.preferred_tags_json or "{}")
     final_feed = calculate_recommendations(all_posts, preferred_tags)
     return final_feed
@@ -362,8 +364,10 @@ def toggle_like(post_id: str, user_id: str = Depends(get_current_user), db: Sess
 
 
 @app.get("/users/{user_id}/graph", response_model=GraphData)
-def get_user_graph(user_id: str, db: Session = Depends(get_db)):
-    user_posts = db.query(DBPost).filter(DBPost.author_id == user_id).all()
+def get_user_graph(user_id: str, current_user_id: str = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user_id != current_user_id:
+        raise HTTPException(status_code=403, detail="Нет доступа к графу другого пользователя")
+    user_posts = db.query(DBPost).filter(DBPost.author_id == current_user_id).all()
     nodes = []
     links = []
     existing_ids = {p.id for p in user_posts}
@@ -433,8 +437,10 @@ def get_community_recommendations(current_user_id: str = Depends(get_current_use
 
 
 @app.get("/users/{user_id}")
-def get_user_profile(user_id: str, db: Session = Depends(get_db)):
-    profile = db.query(DBProfile).filter(DBProfile.user_id == user_id).first()
+def get_user_profile(user_id: str, current_user_id: str = Depends(get_current_user), db: Session = Depends(get_db)):
+    if user_id != current_user_id:
+        raise HTTPException(status_code=403, detail="Нет доступа к профилю другого пользователя")
+    profile = db.query(DBProfile).filter(DBProfile.user_id == current_user_id).first()
     if not profile:
         raise HTTPException(status_code=404, detail="Профиль не найден")
     return {
@@ -544,8 +550,6 @@ def get_chat_history(other_user_id: str, user_id: str = Depends(get_current_user
         "timestamp": m.timestamp.isoformat()
     } for m in messages]
 
-
-# Добавьте это для обслуживания HTML файла
 from fastapi.responses import HTMLResponse
 
 @app.get("/", response_class=HTMLResponse)
